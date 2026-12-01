@@ -239,6 +239,10 @@ impl App {
             return Err(Error::Invalid("the signature is empty".into()));
         }
         signature.name = signature.name.trim().to_string();
+        // The HTML goes into every message sent with it, so it is cleaned here whoever wrote it.
+        if !signature.html.is_empty() {
+            signature.html = signet_mime::sanitize(&signature.html, true).html;
+        }
 
         // The very first signature becomes the default, so composing works without anyone having
         // to go and set one.
@@ -246,6 +250,60 @@ impl App {
             signature.is_default = true;
         }
         Ok(self.store().save_signature(&signature)?)
+    }
+
+    /// Import signatures Outlook saved as `.htm`, with their layout, links and logos.
+    ///
+    /// Each is named after its file and given to the mailbox whose address appears in it, when
+    /// exactly one does. Importing a name that already exists replaces that signature, so a
+    /// signature changed in Outlook is brought across again by importing it again.
+    pub fn import_outlook_signatures(&self, paths: Vec<std::path::PathBuf>) -> Result<Vec<Signature>> {
+        let accounts = self.store().list_accounts()?;
+        let mut out = Vec::new();
+        for path in paths {
+            let bytes = std::fs::read(&path)?;
+            let dir = path.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+            let imported = signet_mime::outlook_signature::from_outlook(&bytes, |rel| {
+                // Only the signature's own picture folder, never somewhere `..` leads.
+                let rel = std::path::Path::new(rel);
+                if rel.components().any(|c| !matches!(c, std::path::Component::Normal(_))) {
+                    return None;
+                }
+                std::fs::read(dir.join(rel)).ok()
+            });
+            let name = path
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "Outlook".into());
+
+            let lower = imported.text.to_lowercase();
+            let mut owners = accounts
+                .iter()
+                .filter(|a| lower.contains(&a.email.to_lowercase()));
+            let guessed = match (owners.next(), owners.next()) {
+                (Some(a), None) => Some(a.id),
+                _ => None,
+            };
+
+            let existing = self
+                .store()
+                .list_signatures()?
+                .into_iter()
+                .find(|s| s.name.eq_ignore_ascii_case(&name));
+            let signature = Signature {
+                id: existing.as_ref().map_or(0, |s| s.id),
+                name,
+                body: imported.text,
+                is_default: existing.as_ref().is_some_and(|s| s.is_default),
+                sort_order: existing.as_ref().map_or(0, |s| s.sort_order),
+                html: imported.html,
+                // A mailbox someone chose by hand outlives a re-import.
+                account_id: existing.and_then(|s| s.account_id).or(guessed),
+            };
+            let id = self.save_signature(signature)?;
+            out.extend(self.store().list_signatures()?.into_iter().find(|s| s.id == id));
+        }
+        Ok(out)
     }
 
     pub fn delete_signature(&self, id: i64) -> Result<()> {

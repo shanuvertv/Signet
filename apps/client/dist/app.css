@@ -2914,3 +2914,62 @@ button.folder:focus-visible,
 .rgroup[hidden] {
   display: none;
 }
+
+/* Rows carry sender, subject, time and — in a list that mixes mailboxes — the mailbox. The flag
+   and the "+" to assign appear on hover or selection, unless they are set. */
+.msg {
+  grid-template-areas:
+    "prio from date"
+    "prio subject badges";
+}
+
+.msg .flag-toggle.unflagged,
+.msg .who.unassigned {
+  visibility: hidden;
+}
+
+.msg:hover .flag-toggle.unflagged,
+.msg.selected .flag-toggle.unflagged,
+.msg:hover .who.unassigned,
+.msg.selected .who.unassigned {
+  visibility: visible;
+}
+
+.mailbox-tag {
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 16px;
+  padding: 0 6px;
+  border-radius: 4px;
+  color: var(--text-soft);
+  background: color-mix(in srgb, var(--muted) 14%, transparent);
+  white-space: nowrap;
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* An imported Outlook signature, previewed as it will be sent. */
+.sig-body.sig-html {
+  white-space: normal;
+  max-height: 120px;
+  color: var(--text);
+  background: #fff;
+  color-scheme: light;
+  padding: 6px 8px;
+  border-radius: 4px;
+  margin-top: 4px;
+}
+
+.sig-body.sig-html img {
+  max-width: 100%;
+  height: auto;
+}
+
+.sig-for {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  margin-top: 6px;
+}

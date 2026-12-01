@@ -65,6 +65,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (10, include_str!("../migrations/0010_contact_details.sql")),
     (11, include_str!("../migrations/0011_draft_rich.sql")),
     (12, include_str!("../migrations/0012_imap_ops.sql")),
+    (13, include_str!("../migrations/0013_html_signatures.sql")),
 ];
 
 /// Handle to the mail database and its blob directory.

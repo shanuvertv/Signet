@@ -4,6 +4,7 @@
 //! mislabelled and mis-encoded reality of real mail; [`sanitize`] handles the fact that an HTML
 //! body is hostile input we are about to render.
 
+pub mod outlook_signature;
 pub mod sanitize;
 pub mod signals;
 pub mod signature;

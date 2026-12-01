@@ -371,6 +371,9 @@ impl App {
                 // something an import should do.
                 is_default: false,
                 sort_order: s.sort_order,
+                html: s.html,
+                // Mailbox ids are this data file's own; the user picks the mailbox again here.
+                account_id: None,
             })?;
             summary.signatures += 1;
         }

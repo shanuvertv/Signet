@@ -835,13 +835,20 @@ pub struct Signature {
     pub is_default: bool,
     #[serde(default)]
     pub sort_order: i64,
+    /// The signature with its layout, links and logos, or empty for a plain one. Logos are
+    /// `data:` images here and become inline parts of the message when it is sent.
+    #[serde(default)]
+    pub html: String,
+    /// The mailbox it belongs to; compose picks it when that mailbox is in From.
+    #[serde(default)]
+    pub account_id: Option<i64>,
 }
 
 impl Store {
     pub fn list_signatures(&self) -> Result<Vec<Signature>> {
         self.with_conn(|conn| {
             let mut stmt = conn.prepare(
-                "SELECT id, name, body, is_default, sort_order
+                "SELECT id, name, body, is_default, sort_order, html, account_id
                  FROM signatures ORDER BY is_default DESC, sort_order, name",
             )?;
             let rows = stmt.query_map([], |r| {
@@ -851,6 +858,8 @@ impl Store {
                     body: r.get(2)?,
                     is_default: r.get::<_, i64>(3)? != 0,
                     sort_order: r.get(4)?,
+                    html: r.get(5)?,
+                    account_id: r.get(6)?,
                 })
             })?;
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -866,15 +875,18 @@ impl Store {
         let id = self.with_conn(|conn| {
             if s.id > 0 {
                 conn.execute(
-                    "UPDATE signatures SET name = ?2, body = ?3, sort_order = ?4 WHERE id = ?1",
-                    params![s.id, s.name, s.body, s.sort_order],
+                    "UPDATE signatures SET name = ?2, body = ?3, sort_order = ?4, html = ?5,
+                            account_id = ?6
+                     WHERE id = ?1",
+                    params![s.id, s.name, s.body, s.sort_order, s.html, s.account_id],
                 )?;
                 Ok(s.id)
             } else {
                 conn.execute(
-                    "INSERT INTO signatures (name, body, is_default, sort_order, created_utc)
-                     VALUES (?1,?2,0,?3,?4)",
-                    params![s.name, s.body, s.sort_order, now_utc()],
+                    "INSERT INTO signatures
+                       (name, body, is_default, sort_order, created_utc, html, account_id)
+                     VALUES (?1,?2,0,?3,?4,?5,?6)",
+                    params![s.name, s.body, s.sort_order, now_utc(), s.html, s.account_id],
                 )?;
                 Ok(conn.last_insert_rowid())
             }

@@ -575,8 +575,9 @@
           <fieldset>
             <legend>Signatures</legend>
             <p class="muted small">
-              Saved signatures are shared by every account. The default is inserted automatically
-              when you start a new message; you can pick a different one, or none, while composing.
+              A signature set to a mailbox is used whenever that mailbox is in From, replies
+              included. Otherwise the default is used. You can pick a different one, or none,
+              while composing.
             </p>
             <div id="signature-list" class="team-list"></div>
             <label>Name<input id="sig-name" placeholder="e.g. Formal, Short, Arabic" autocomplete="off" /></label>
@@ -587,6 +588,8 @@
             <div class="rule-row">
               <button type="button" id="btn-save-signature" class="btn btn-primary">Save signature</button>
               <button type="button" id="btn-new-signature" class="btn btn-quiet">Clear</button>
+              <button type="button" id="btn-import-signatures" class="btn"
+                      title="Bring in signatures with their layout, links and logos">Import from Outlook…</button>
               <span id="sig-status" class="muted small"></span>
             </div>
           </fieldset>

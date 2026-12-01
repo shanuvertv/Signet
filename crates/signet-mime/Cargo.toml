@@ -9,6 +9,7 @@ authors.workspace = true
 
 [dependencies]
 mail-parser.workspace = true
+base64.workspace = true
 mail-builder.workspace = true
 ammonia.workspace = true
 tracing.workspace = true

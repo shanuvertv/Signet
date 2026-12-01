@@ -46,6 +46,8 @@ const state = {
   signatures: [],
   /// Which signature is currently in the compose body, so switching replaces rather than stacks.
   appliedSignatureId: null,
+  /// True once a signature was picked by hand in this message, so changing From leaves it alone.
+  signatureChosen: false,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -221,6 +223,8 @@ function renderFolders() {
   const views = document.createElement('div');
   views.className = 'views';
   const viewDefs = [
+    // Every mailbox's Inbox as one list, newest first across all of them.
+    { key: 'all', icon: 'inbox', label: 'All Inboxes' },
     { key: 'mine', icon: 'person', label: state.me ? `Mine (${state.me.name})` : 'Mine' },
     { key: 'unassigned', icon: 'unassigned', label: 'Unassigned' },
     { key: 'followups', icon: 'followup', label: 'Follow-ups' },
@@ -315,6 +319,11 @@ async function refreshViewCounts() {
     query: { ...baseQuery(), folder_kind: 'inbox', unassigned_only: true, limit: 999 },
   }).catch(() => []);
   set('unassigned', unassigned.length);
+  // Unread across every Inbox, from the folder counts already loaded rather than another query.
+  set(
+    'all',
+    state.folders.filter((f) => f.kind === 'inbox').reduce((n, f) => n + (f.unread ?? 0), 0),
+  );
 
   const reminders = await call('open_reminders').catch(() => []);
   const now = Math.floor(Date.now() / 1000);
@@ -469,6 +478,19 @@ function renderMessages() {
   for (const m of state.messages) list.appendChild(messageRow(m, now));
 }
 
+/// True when the list mixes mail from several mailboxes: a saved view or a search across them.
+function listSpansMailboxes() {
+  return state.accounts.length > 1 && state.selectedFolderId == null;
+}
+
+/// The short name a mailbox goes by in a row: its display name ("Sales"), else the part of its
+/// address before the @.
+function mailboxName(accountId) {
+  const a = state.accounts.find((x) => x.id === accountId);
+  if (!a) return '';
+  return a.display_name || a.email.split('@')[0];
+}
+
 function messageRow(m, now) {
   const el = document.createElement('div');
   el.className = 'msg';
@@ -500,6 +522,9 @@ function messageRow(m, now) {
       )}</span>`
     : '';
 
+  // Which mailbox it arrived at, when the list holds more than one mailbox's mail.
+  const mailbox = listSpansMailboxes() ? mailboxName(m.account_id) : '';
+
   el.innerHTML = `
     <div class="prio-bar"></div>
     <div class="from">${esc(m.from_name || m.from_addr || '(unknown sender)')}</div>
@@ -507,8 +532,8 @@ function messageRow(m, now) {
     <div class="subject">${m.priority === 2 ? '<span class="pill high">High</span> ' : ''}${esc(
       m.subject || '(no subject)',
     )}</div>
-    <div class="preview">${esc(m.preview_text)}</div>
     <div class="badges">
+      ${mailbox ? `<span class="mailbox-tag" title="Received at ${esc(accountEmail(m.account_id))}">${esc(mailbox)}</span>` : ''}
       ${due}
       ${m.has_attachments ? `<span class="badge-ic" title="Has attachments">${icon('attach')}</span>` : ''}
       <button type="button" class="flag-toggle ${m.is_flagged ? 'flagged' : 'unflagged'}"
@@ -3261,22 +3286,41 @@ function editorHasSignature() {
   return !!editor().querySelector('.signet-signature');
 }
 
-/// Put `signature` at the bottom of the compose body, replacing whatever was there before.
-function applySignatureToBody(signature) {
+/// Put `sig` (a saved signature, or null for none) at the bottom of the compose body, replacing
+/// whatever was there before.
+function applySignatureToBody(sig) {
   // Marked with a class rather than a text separator, because the body is HTML now and searching
   // for `-- ` in markup would match inside the quoted message.
   const el = editor();
   el.querySelector('.signet-signature')?.remove();
-  if (!signature) return;
+  if (!sig) return;
 
   const block = document.createElement('div');
   block.className = 'signet-signature';
-  block.innerHTML = `<br>--<br>${esc(signature).replaceAll('\n', '<br>')}`;
+  // An Outlook signature keeps its own layout and no `--` line, as it does in Outlook. Its HTML
+  // was sanitized when it was saved; its logos are `data:` images, sent as inline parts.
+  block.innerHTML = sig.html
+    ? `<br>${sig.html}`
+    : `<br>--<br>${esc(sig.body).replaceAll('\n', '<br>')}`;
 
   // Above the quoted original, which is where a signature belongs in a reply.
   const quote = el.querySelector('.signet-quote');
   if (quote) el.insertBefore(block, quote);
   else el.append(block);
+}
+
+/// The signature for a message from `accountId`: that mailbox's own, else the default.
+function signatureFor(accountId) {
+  return (
+    state.signatures.find((g) => g.account_id === accountId) ??
+    state.signatures.find((g) => g.is_default) ??
+    null
+  );
+}
+
+function accountLabel(id) {
+  const a = state.accounts.find((x) => x.id === id);
+  return a ? a.display_name || a.email : 'a removed mailbox';
 }
 
 async function loadSignatures() {
@@ -3292,7 +3336,7 @@ function fillSignaturePicker(selectedId) {
       .map(
         (g) =>
           `<option value="${g.id}" ${g.id === selectedId ? 'selected' : ''}>${esc(g.name)}${
-            g.is_default ? ' (default)' : ''
+            g.account_id ? ` — ${esc(accountLabel(g.account_id))}` : g.is_default ? ' (default)' : ''
           }</option>`,
       )
       .join('');
@@ -3302,17 +3346,35 @@ async function renderSignatureList() {
   await loadSignatures();
   const list = $('signature-list');
   if (!state.signatures.length) {
-    list.innerHTML = '<p class="muted small">No signatures yet. Add one below.</p>';
+    list.innerHTML =
+      '<p class="muted small">No signatures yet. Add one below, or import yours from Outlook.</p>';
     return;
   }
+  const mailboxOptions = (g) =>
+    `<option value="">Any mailbox</option>` +
+    state.accounts
+      .filter((a) => a.pop_host || a.smtp_host)
+      .map(
+        (a) =>
+          `<option value="${a.id}" ${g.account_id === a.id ? 'selected' : ''}>${esc(a.email)}</option>`,
+      )
+      .join('');
   list.innerHTML = state.signatures
     .map(
       (g) => `<div class="sig-item">
         <div style="min-width:0;flex:1">
           <div class="team-name">${esc(g.name)} ${
             g.is_default ? '<span class="me-badge">default</span>' : ''
-          }</div>
-          <div class="sig-body">${esc(g.body)}</div>
+          }${g.html ? ' <span class="me-badge">Outlook</span>' : ''}</div>
+          ${
+            // Sanitized when it was saved, so it can be shown as it will be sent.
+            g.html
+              ? `<div class="sig-body sig-html">${g.html}</div>`
+              : `<div class="sig-body">${esc(g.body)}</div>`
+          }
+          <label class="sig-for">Use for
+            <select data-sig-account="${g.id}">${mailboxOptions(g)}</select>
+          </label>
         </div>
         <div class="rule-row">
           <button type="button" class="btn btn-quiet" data-sig-edit="${g.id}">Edit</button>
@@ -3332,8 +3394,23 @@ async function renderSignatureList() {
       const g = state.signatures.find((x) => x.id === Number(b.dataset.sigEdit));
       $('sig-name').value = g.name;
       $('sig-body').value = g.body;
-      $('sig-status').textContent = `editing "${g.name}"`;
+      // The text of an Outlook signature is derived from its layout; editing one without the
+      // other would send two different signatures. Its name is still editable here.
+      $('sig-body').readOnly = Boolean(g.html);
+      $('sig-status').textContent = g.html
+        ? `editing "${g.name}" — change the signature itself in Outlook and import it again`
+        : `editing "${g.name}"`;
       $('btn-save-signature').dataset.editing = String(g.id);
+    }),
+  );
+  list.querySelectorAll('[data-sig-account]').forEach((sel) =>
+    sel.addEventListener('change', async () => {
+      const g = state.signatures.find((x) => x.id === Number(sel.dataset.sigAccount));
+      await call('save_signature', {
+        signature: { ...g, account_id: Number(sel.value) || null },
+      });
+      await loadSignatures();
+      status(`"${g.name}" is used for ${sel.value ? accountLabel(Number(sel.value)) : 'any mailbox'}`);
     }),
   );
   list.querySelectorAll('[data-sig-default]').forEach((b) =>
@@ -3354,6 +3431,7 @@ function wireSignatures() {
   const clear = () => {
     $('sig-name').value = '';
     $('sig-body').value = '';
+    $('sig-body').readOnly = false;
     $('sig-status').textContent = '';
     delete $('btn-save-signature').dataset.editing;
   };
@@ -3369,9 +3447,12 @@ function wireSignatures() {
           id: editing,
           name: $('sig-name').value,
           body: $('sig-body').value,
-          // Editing must not silently demote a signature that was the default.
+          // Editing must not silently demote a signature that was the default, nor drop its
+          // layout or its mailbox.
           is_default: existing?.is_default ?? false,
           sort_order: existing?.sort_order ?? 0,
+          html: existing?.html ?? '',
+          account_id: existing?.account_id ?? null,
         },
       });
       clear();
@@ -3382,12 +3463,43 @@ function wireSignatures() {
     }
   });
 
+  $('btn-import-signatures').addEventListener('click', importOutlookSignatures);
+
   $('compose-signature').addEventListener('change', (e) => {
     const id = Number(e.target.value) || null;
     state.appliedSignatureId = id;
-    const chosen = state.signatures.find((x) => x.id === id);
-    applySignatureToBody(chosen ? chosen.body : '');
+    // Picked by hand: changing From no longer swaps it.
+    state.signatureChosen = true;
+    applySignatureToBody(state.signatures.find((x) => x.id === id) ?? null);
   });
+}
+
+/// Outlook keeps signatures as `%APPDATA%\Microsoft\Signatures\<Name>.htm`; start there.
+async function importOutlookSignatures() {
+  let defaultPath;
+  try {
+    defaultPath = `${await window.__TAURI__.path.dataDir()}\\Microsoft\\Signatures`;
+  } catch {
+    defaultPath = undefined;
+  }
+  const picked = await dialogApi.open({
+    multiple: true,
+    defaultPath,
+    title: 'Choose Outlook signatures (.htm)',
+    filters: [{ name: 'Outlook signature', extensions: ['htm', 'html'] }],
+  });
+  const paths = Array.isArray(picked) ? picked : picked ? [picked] : [];
+  if (!paths.length) return;
+  try {
+    const got = await invoke('import_outlook_signatures', { paths });
+    await renderSignatureList();
+    const unassigned = got.filter((g) => !g.account_id).map((g) => g.name);
+    $('sig-status').textContent =
+      `Imported ${got.length} signature${got.length === 1 ? '' : 's'}.` +
+      (unassigned.length ? ` Choose a mailbox for: ${unassigned.join(', ')}.` : '');
+  } catch (e) {
+    $('sig-status').textContent = `Import failed: ${e}`;
+  }
 }
 
 // ---------------------------------------------------------------- compose
@@ -3521,10 +3633,13 @@ function openCompose(draft, title = 'New message') {
   loadSignatures().then(() => {
     const reopening = draft?.draft_message_id != null;
     const already = editorHasSignature();
-    const def = state.signatures.find((g) => g.is_default);
-    if (def && !reopening && !already) {
-      state.appliedSignatureId = def.id;
-      applySignatureToBody(def.body);
+    // The From mailbox's own signature: a reply opens in the mailbox it arrived at, so it starts
+    // with that mailbox's signature, above the quoted history.
+    const sig = signatureFor(Number($('compose-from').value));
+    state.signatureChosen = false;
+    if (sig && !reopening && !already) {
+      state.appliedSignatureId = sig.id;
+      applySignatureToBody(sig);
     } else {
       state.appliedSignatureId = null;
     }
@@ -3581,6 +3696,14 @@ function wireComposeDialog() {
   $('compose-from').addEventListener('change', () => {
     $('compose-status').textContent = '';
     updateSendAvailability();
+    // Follow the mailbox, unless a signature was picked by hand or the old one is gone (removed
+    // by hand from the body, or this is a reopened draft that carries its own).
+    if (state.signatureChosen || (state.appliedSignatureId && !editorHasSignature())) return;
+    if (!state.appliedSignatureId && editorHasSignature()) return;
+    const sig = signatureFor(Number($('compose-from').value));
+    state.appliedSignatureId = sig?.id ?? null;
+    applySignatureToBody(sig);
+    fillSignaturePicker(state.appliedSignatureId);
   });
   // Typing in any field, the editor included, makes the message worth saving.
   $('compose-form').addEventListener('input', () => {

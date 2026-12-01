@@ -60,6 +60,8 @@ fn sig(name: &str, body: &str) -> Signature {
         body: body.into(),
         is_default: false,
         sort_order: 0,
+        html: String::new(),
+        account_id: None,
     }
 }
 
@@ -238,4 +240,38 @@ fn an_explicitly_chosen_signature_is_used_over_the_account_one() {
     let parsed = signet_mime::parse(&raw).unwrap();
     assert!(parsed.body_text.contains("Chosen One"));
     assert!(!parsed.body_text.contains("Account Default Sig"));
+}
+
+#[test]
+fn an_outlook_signature_comes_in_with_its_logo_and_goes_to_its_own_mailbox() {
+    let (dir, app, account) = app("outlook");
+    let sigs = dir.0.join("Signatures");
+    std::fs::create_dir_all(sigs.join("Sales_files")).unwrap();
+    std::fs::write(sigs.join("Sales_files").join("image001.png"), [0x89, b'P', b'N', b'G']).unwrap();
+    // A file outside the signature's folder, which the signature must not be able to pull in.
+    std::fs::write(dir.0.join("secret.png"), b"secret").unwrap();
+    std::fs::write(
+        sigs.join("Sales.htm"),
+        "<html><head><title>Sales</title></head><body>\
+         <p class=MsoNormal><b>Dev Person</b></p>\
+         <p class=MsoNormal>Procurement Manager</p>\
+         <p class=MsoNormal><a href=\"mailto:dev@example.com\">dev@example.com</a></p>\
+         <p class=MsoNormal><img width=100 src=\"Sales_files/image001.png\"><img src=\"../secret.png\"></p>\
+         </body></html>",
+    )
+    .unwrap();
+
+    let imported = app.import_outlook_signatures(vec![sigs.join("Sales.htm")]).unwrap();
+    assert_eq!(imported.len(), 1);
+    let s = &imported[0];
+    assert_eq!(s.name, "Sales");
+    assert_eq!(s.account_id, Some(account), "not given to the mailbox named in it");
+    assert!(s.html.contains("src=\"data:image/png;base64,"), "{}", s.html);
+    assert!(!s.html.contains("c2VjcmV0"), "a file outside the folder was read: {}", s.html);
+    assert!(s.body.contains("Dev Person\nProcurement Manager"), "{:?}", s.body);
+
+    // Changed in Outlook and imported again: replaced, not duplicated, and still the same mailbox.
+    let again = app.import_outlook_signatures(vec![sigs.join("Sales.htm")]).unwrap();
+    assert_eq!(again[0].id, s.id);
+    assert_eq!(app.list_signatures().unwrap().iter().filter(|x| x.name == "Sales").count(), 1);
 }

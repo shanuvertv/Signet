@@ -755,6 +755,20 @@ fn list_signatures(state: tauri::State<'_, AppState>) -> CmdResult<Vec<Signature
     state.app.list_signatures().map_err(err)
 }
 
+/// Import Outlook `.htm` signatures with their logos. Runs off the UI thread: the pictures are
+/// read from disk and encoded.
+#[tauri::command]
+async fn import_outlook_signatures(
+    state: tauri::State<'_, AppState>,
+    paths: Vec<std::path::PathBuf>,
+) -> CmdResult<Vec<Signature>> {
+    let app = state.app.clone();
+    tokio::task::spawn_blocking(move || app.import_outlook_signatures(paths))
+        .await
+        .map_err(err)?
+        .map_err(err)
+}
+
 #[tauri::command]
 fn save_signature(state: tauri::State<'_, AppState>, signature: Signature) -> CmdResult<i64> {
     state.app.save_signature(signature).map_err(err)
@@ -936,6 +950,7 @@ pub fn run() {
             put_setting,
             list_signatures,
             save_signature,
+            import_outlook_signatures,
             delete_signature,
             set_default_signature,
         ])
