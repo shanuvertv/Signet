@@ -18,6 +18,7 @@ signet-store = { path = "crates/signet-store" }
 signet-sync = { path = "crates/signet-sync" }
 signet-auth = { path = "crates/signet-auth" }
 signet-core = { path = "crates/signet-core" }
+signet-mcp = { path = "crates/signet-mcp" }
 
 # --- runtime / io ---
 tokio = { version = "1.53", features = [

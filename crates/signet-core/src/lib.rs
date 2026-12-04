@@ -228,8 +228,15 @@ pub struct App {
 
 impl App {
     pub fn open(data_dir: impl Into<PathBuf>) -> Result<Self> {
+        let app = Self::open_shared(data_dir)?;
+        app.store.recover_interrupted_sends()?;
+        Ok(app)
+    }
+
+    /// Open a store the app may already have open, as the MCP server does. Skips recovering
+    /// interrupted sends: here a send in progress is the app's, not an interrupted one.
+    pub fn open_shared(data_dir: impl Into<PathBuf>) -> Result<Self> {
         let store = Store::open(data_dir.into())?;
-        store.recover_interrupted_sends()?;
         let (events, _) = broadcast::channel(256);
         Ok(Self {
             store,

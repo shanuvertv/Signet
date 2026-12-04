@@ -217,6 +217,8 @@ export async function openApp({ width = 1400, height = 900, fixture = FIXTURE, a
       core: {
         invoke: async (cmd, args) => {
           window.__CALLS__.push({ cmd, args });
+          // `{ __throw: 'message' }` makes the command fail, as the core does with an error string.
+          if (answers[cmd]?.__throw) throw answers[cmd].__throw;
           return cmd in answers ? answers[cmd] : null;
         },
       },

@@ -17,6 +17,7 @@ signet-core.workspace = true
 signet-store.workspace = true
 signet-sync.workspace = true
 signet-auth.workspace = true
+signet-mcp.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 tokio.workspace = true

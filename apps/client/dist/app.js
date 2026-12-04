@@ -1603,9 +1603,57 @@ function fillAccountSelect(select, selected) {
   return select.value;
 }
 
+// ---------------------------------------------------------------- AI assistants
+
+/// Fill the "AI assistants" part of Settings from what the app reports.
+async function renderAiAccess(access) {
+  const a = access ?? (await call('ai_access').catch(() => null));
+  if (!a) return;
+  // What Claude Desktop and the like run: this program, with `mcp`.
+  $('ai-config').textContent = JSON.stringify(
+    { mcpServers: { signet: { command: a.exe, args: ['mcp'] } } },
+    null,
+    2,
+  );
+  $('ai-http').checked = a.http_on;
+  $('ai-http-details').hidden = !a.http_on;
+  $('ai-tunnel').textContent = `cloudflared tunnel --url http://127.0.0.1:${a.port}`;
+  $('ai-path').textContent = a.path ?? '';
+}
+
+function wireAiAccess() {
+  const note = $('ai-status');
+  $('ai-http').addEventListener('change', async (e) => {
+    note.textContent = '';
+    try {
+      await renderAiAccess(await invoke('set_ai_http', { on: e.target.checked }));
+    } catch (err) {
+      e.target.checked = !e.target.checked;
+      note.textContent = String(err);
+    }
+  });
+  $('btn-ai-secret').addEventListener('click', async () => {
+    const ok = await dialogApi.confirm(
+      'Make a new secret path? Anything connected with the old one, ChatGPT included, stops ' +
+        'working until it is given the new one.',
+      { title: APP_NAME, kind: 'warning' },
+    );
+    if (!ok) return;
+    await renderAiAccess(await call('new_ai_secret'));
+    note.textContent = 'New secret made. Update the address in ChatGPT.';
+  });
+  document.querySelectorAll('#ai-access [data-copy]').forEach((b) =>
+    b.addEventListener('click', async () => {
+      await navigator.clipboard.writeText($(b.dataset.copy).textContent);
+      note.textContent = 'Copied.';
+    }),
+  );
+}
+
 function wireSettingsDialog() {
   const dlg = $('settings-dialog');
   const form = $('settings-form');
+  wireAiAccess();
 
   document.querySelectorAll('#theme-seg button').forEach((b) =>
     b.addEventListener('click', async () => {
@@ -1622,6 +1670,7 @@ function wireSettingsDialog() {
     $('settings-status').textContent = '';
     await loadSettingsFor(fillAccountSelect($('settings-account'), state.selectedAccountId));
     await renderSignatureList();
+    await renderAiAccess();
     dlg.showModal();
   });
 
@@ -3283,7 +3332,7 @@ function bodyWithoutSignature(body) {
 
 /// Whether the composer already carries a signature block.
 function editorHasSignature() {
-  return !!editor().querySelector('.signet-signature');
+  return !!editor().querySelector(':scope > .signet-signature');
 }
 
 /// Put `sig` (a saved signature, or null for none) at the bottom of the compose body, replacing
@@ -3292,7 +3341,8 @@ function applySignatureToBody(sig) {
   // Marked with a class rather than a text separator, because the body is HTML now and searching
   // for `-- ` in markup would match inside the quoted message.
   const el = editor();
-  el.querySelector('.signet-signature')?.remove();
+  // Only our own, at the top level: a quoted message may carry its sender's Signet signature.
+  el.querySelector(':scope > .signet-signature')?.remove();
   if (!sig) return;
 
   const block = document.createElement('div');

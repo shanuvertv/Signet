@@ -4086,6 +4086,7 @@ dependencies = [
  "serde",
  "serde_json",
  "signet-core",
+ "signet-mcp",
  "signet-store",
  "signet-sync",
  "tauri",
@@ -4116,6 +4117,7 @@ dependencies = [
  "clap",
  "signet-auth",
  "signet-core",
+ "signet-mcp",
  "signet-net",
  "signet-store",
  "signet-sync",
@@ -4144,6 +4146,20 @@ dependencies = [
  "tracing",
  "ureq",
  "zip 5.1.1",
+]
+
+[[package]]
+name = "signet-mcp"
+version = "1.2.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "serde_json",
+ "signet-core",
+ "signet-mime",
+ "signet-store",
+ "time",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

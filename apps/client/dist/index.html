@@ -594,6 +594,44 @@
             </div>
           </fieldset>
 
+          <fieldset id="ai-access">
+            <legend>AI assistants</legend>
+            <p class="muted small">
+              An assistant connected here can search and read mail in every mailbox, assign it, set
+              its priority and write replies as drafts. It cannot send: each draft waits in the
+              mailbox's Drafts folder for someone to check it and press Send.
+            </p>
+            <p class="small"><b>Claude Desktop, Claude Code, Cursor</b>: add this to the app's MCP settings
+              (for Claude Desktop: Settings › Developer › Edit Config).</p>
+            <pre id="ai-config" class="ai-code"></pre>
+            <div class="rule-row">
+              <button type="button" class="btn" data-copy="ai-config">Copy</button>
+            </div>
+            <label class="row">
+              <input type="checkbox" id="ai-http" /> Let ChatGPT connect by web address
+            </label>
+            <div id="ai-http-details" hidden>
+              <p class="muted small">
+                ChatGPT needs a public HTTPS address. Run a tunnel on this PC, for example
+                Cloudflare's, then in ChatGPT add a connector (Settings › Apps › Advanced, developer
+                mode) with the tunnel's address followed by the path below, and authentication set
+                to none. Keep the path secret: anyone with it can read the mail. If it leaks, press
+                New secret.
+              </p>
+              <pre id="ai-tunnel" class="ai-code"></pre>
+              <div class="rule-row">
+                <button type="button" class="btn" data-copy="ai-tunnel">Copy</button>
+              </div>
+              <label>Path to add after the tunnel address</label>
+              <pre id="ai-path" class="ai-code"></pre>
+              <div class="rule-row">
+                <button type="button" class="btn" data-copy="ai-path">Copy</button>
+                <button type="button" id="btn-ai-secret" class="btn btn-quiet">New secret</button>
+              </div>
+            </div>
+            <span id="ai-status" class="muted small"></span>
+          </fieldset>
+
           <fieldset>
             <legend>Mail on the server</legend>
             <label class="row">

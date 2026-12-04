@@ -97,6 +97,9 @@ impl Store {
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
+        // The app and an AI assistant's MCP server can hold the same file open; a writer waits
+        // for the other rather than failing at once with "database is locked".
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
 
         let store = Self {
             conn: Arc::new(Mutex::new(conn)),

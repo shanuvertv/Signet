@@ -20,7 +20,7 @@ pub struct ReplyBody {
 }
 
 /// Escape text for insertion into HTML.
-fn esc(s: &str) -> String {
+pub(crate) fn esc(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")

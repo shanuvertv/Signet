@@ -1,0 +1,23 @@
+[package]
+name = "signet-mcp"
+description = "Model Context Protocol server: AI assistants read the mailboxes and write drafts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+signet-core.workspace = true
+signet-mime.workspace = true
+serde_json.workspace = true
+time.workspace = true
+tokio = { workspace = true, features = ["io-std"] }
+tracing.workspace = true
+getrandom = "0.3"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+signet-store.workspace = true

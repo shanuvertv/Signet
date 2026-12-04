@@ -414,6 +414,45 @@ impl App {
         Ok(id)
     }
 
+    /// Save text an AI assistant wrote as a draft for a person to review and send.
+    ///
+    /// `base` is a reply draft (its quoted original kept) or a blank new message. The text goes
+    /// on top, then the From mailbox's signature, marked as the composer marks it so that
+    /// changing From in Signet swaps it, then the quoted history.
+    pub fn assistant_draft(&self, mut base: Draft, text: &str) -> Result<i64> {
+        let sigs = self.store().list_signatures()?;
+        let sig = sigs
+            .iter()
+            .find(|s| s.account_id == Some(base.account_id))
+            .or_else(|| sigs.iter().find(|s| s.is_default));
+
+        let lines = |t: &str| crate::reply::esc(t.trim_end()).replace('\n', "<br>");
+        let mut html = format!("<div>{}</div>", lines(text));
+        let mut plain = text.trim_end().to_string();
+        if let Some(sig) = sig {
+            let inner = if sig.html.is_empty() {
+                format!("<br>--<br>{}", lines(&sig.body))
+            } else {
+                format!("<br>{}", sig.html)
+            };
+            html.push_str(&format!(r#"<div class="signet-signature">{inner}</div>"#));
+            plain.push_str(&format!("\n\n-- \n{}", sig.body.trim_end()));
+        }
+        if let Some(quote) = base.body_html.take() {
+            html.push_str(&quote);
+        }
+        if !base.body_text.trim().is_empty() {
+            plain.push_str("\n\n");
+            plain.push_str(&base.body_text);
+        }
+
+        base.body_html = Some(html);
+        base.body_text = plain;
+        // Already in the body; the composer must not add another when the draft is opened.
+        base.signature = Some(String::new());
+        self.save_draft(base)
+    }
+
     pub fn load_draft(&self, message_id: i64) -> Result<Draft> {
         let stored = self.store().load_draft(message_id)?;
         Ok(Draft {

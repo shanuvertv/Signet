@@ -150,11 +150,11 @@ pub fn sanitize(html: &str, allow_remote: bool) -> SanitizedHtml {
                     }
                 }
             }
-            // `class` survives only as the composer's own quote marker, which a saved draft must
-            // keep. Any other class from a stranger's mail could pick up the app's own styles
-            // inside the composer.
+            // `class` survives only as the composer's own quote and signature markers, which a
+            // saved draft must keep. Any other class from a stranger's mail could pick up the
+            // app's own styles inside the composer.
             if attribute == "class" {
-                return (value == "signet-quote").then(|| value.into());
+                return matches!(value, "signet-quote" | "signet-signature").then(|| value.into());
             }
             if attribute == "style" {
                 let (style, had_url) = clean_style(value, allow_remote);

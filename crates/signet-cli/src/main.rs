@@ -41,6 +41,13 @@ enum Command {
     AddAccount(AddAccountArgs),
     /// List configured accounts.
     Accounts,
+    /// Serve MCP on stdin/stdout, for an AI assistant that starts Signet itself.
+    Mcp,
+    /// Serve MCP over HTTP on 127.0.0.1, for an assistant that connects by URL (ChatGPT).
+    McpHttp {
+        #[arg(long, default_value_t = 8765)]
+        port: u16,
+    },
     /// Poll accounts and ingest new mail.
     Sync {
         /// Account id. Omit to sync every enabled account.
@@ -279,6 +286,20 @@ async fn main() -> Result<()> {
         Command::Assign { message, to } => assign(&data_dir, message, to),
         Command::Priority { message, level } => set_priority(&data_dir, message, &level),
         Command::TeamSync { path } => team_sync(&data_dir, path),
+        Command::Mcp => {
+            let app = signet_core::App::open_shared(&data_dir)?;
+            let server = std::sync::Arc::new(signet_mcp::Server::new(std::sync::Arc::new(app)));
+            Ok(signet_mcp::serve_stdio(server).await?)
+        }
+        Command::McpHttp { port } => {
+            let app = signet_core::App::open_shared(&data_dir)?;
+            let server = std::sync::Arc::new(signet_mcp::Server::new(std::sync::Arc::new(app)));
+            let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
+            // A new secret each run: this is the developer's tool, the app keeps a lasting one.
+            let token = signet_mcp::new_token();
+            report(&format!("MCP listening on http://127.0.0.1:{port}/mcp/{token}"));
+            Ok(signet_mcp::serve_http(server, listener, token).await?)
+        }
     }
 }
 

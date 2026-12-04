@@ -27,6 +27,8 @@ fn err<E: std::fmt::Display>(e: E) -> String {
 
 struct AppState {
     app: Arc<App>,
+    /// The MCP server ChatGPT connects to, while it is switched on in Settings.
+    ai_http: std::sync::Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
 }
 
 #[derive(Serialize)]
@@ -784,8 +786,138 @@ fn set_default_signature(state: tauri::State<'_, AppState>, id: i64) -> CmdResul
     state.app.set_default_signature(id).map_err(err)
 }
 
+// ---------------------------------------------------------------- AI assistants (MCP)
+
+/// Fixed so the address given to ChatGPT, and the tunnel in front of it, survive a restart.
+/// ponytail: one fixed port; make it a setting if something else on the PC wants 8765.
+const AI_HTTP_PORT: u16 = 8765;
+
+#[derive(Serialize)]
+struct AiAccess {
+    /// This program, for the `command` an assistant app runs: `<exe> mcp`.
+    exe: String,
+    http_on: bool,
+    port: u16,
+    /// `/mcp/<secret>`, only while the HTTP server is on.
+    path: Option<String>,
+}
+
+fn ai_token(app: &App, fresh: bool) -> CmdResult<String> {
+    if !fresh {
+        if let Some(t) = app.get_setting("mcp_token".into()).map_err(err)?.filter(|t| !t.is_empty()) {
+            return Ok(t);
+        }
+    }
+    let t = signet_mcp::new_token();
+    app.put_setting("mcp_token".into(), t.clone()).map_err(err)?;
+    Ok(t)
+}
+
+/// (Re)start the HTTP server. The port is bound here, not in the task, so a clash is reported.
+fn start_ai_http(state: &AppState) -> CmdResult<()> {
+    let mut slot = state.ai_http.lock().map_err(err)?;
+    if let Some(running) = slot.take() {
+        running.abort();
+    }
+    let token = ai_token(&state.app, false)?;
+    let listener = std::net::TcpListener::bind(("127.0.0.1", AI_HTTP_PORT))
+        .map_err(|e| format!("Port {AI_HTTP_PORT} is taken by another program ({e})."))?;
+    listener.set_nonblocking(true).map_err(err)?;
+    let server = Arc::new(signet_mcp::Server::new(state.app.clone()));
+    *slot = Some(tauri::async_runtime::spawn(async move {
+        let result = match tokio::net::TcpListener::from_std(listener) {
+            Ok(l) => signet_mcp::serve_http(server, l, token).await,
+            Err(e) => Err(e),
+        };
+        if let Err(e) = result {
+            tracing::warn!(error = %e, "AI assistant server stopped");
+        }
+    }));
+    Ok(())
+}
+
+fn ai_status(state: &AppState) -> CmdResult<AiAccess> {
+    let http_on = state.ai_http.lock().map_err(err)?.is_some();
+    Ok(AiAccess {
+        exe: std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default(),
+        http_on,
+        port: AI_HTTP_PORT,
+        path: if http_on { Some(format!("/mcp/{}", ai_token(&state.app, false)?)) } else { None },
+    })
+}
+
+#[tauri::command]
+fn ai_access(state: tauri::State<'_, AppState>) -> CmdResult<AiAccess> {
+    ai_status(&state)
+}
+
+#[tauri::command]
+fn set_ai_http(state: tauri::State<'_, AppState>, on: bool) -> CmdResult<AiAccess> {
+    if on {
+        start_ai_http(&state)?;
+    } else if let Some(running) = state.ai_http.lock().map_err(err)?.take() {
+        running.abort();
+    }
+    state.app.put_setting("mcp_http".into(), if on { "on" } else { "off" }.into()).map_err(err)?;
+    ai_status(&state)
+}
+
+/// Replace the secret, cutting off anyone who had the old address.
+#[tauri::command]
+fn new_ai_secret(state: tauri::State<'_, AppState>) -> CmdResult<AiAccess> {
+    ai_token(&state.app, true)?;
+    if state.ai_http.lock().map_err(err)?.is_some() {
+        start_ai_http(&state)?;
+    }
+    ai_status(&state)
+}
+
+/// `Signet.exe mcp`: the MCP server an AI app on this PC (Claude Desktop, Claude Code, Cursor…)
+/// starts and talks to over stdin/stdout. It opens the same mail store as the app, which may be
+/// running at the same time.
+fn serve_mcp_stdio(identifier: &str) {
+    // stdout carries the protocol; a log line there would corrupt it.
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_ansi(false)
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
+        )
+        .init();
+    let run = || -> CmdResult<()> {
+        let app = App::open_shared(app_data_dir(identifier)).map_err(err)?;
+        let server = Arc::new(signet_mcp::Server::new(Arc::new(app)));
+        tokio::runtime::Runtime::new()
+            .map_err(err)?
+            .block_on(signet_mcp::serve_stdio(server))
+            .map_err(err)
+    };
+    if let Err(e) = run() {
+        tracing::error!(error = %e, "MCP server failed");
+        std::process::exit(1);
+    }
+}
+
+/// Where Tauri's `app_data_dir` puts this app's files, worked out without starting Tauri.
+fn app_data_dir(identifier: &str) -> std::path::PathBuf {
+    let env = |k: &str| std::env::var_os(k).map(std::path::PathBuf::from);
+    let base = if cfg!(windows) {
+        env("APPDATA")
+    } else if cfg!(target_os = "macos") {
+        env("HOME").map(|h| h.join("Library/Application Support"))
+    } else {
+        env("XDG_DATA_HOME").or_else(|| env("HOME").map(|h| h.join(".local/share")))
+    };
+    base.unwrap_or_else(|| ".".into()).join(identifier)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let context = tauri::generate_context!();
+    if std::env::args().nth(1).as_deref() == Some("mcp") {
+        return serve_mcp_stdio(&context.config().identifier);
+    }
+
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -867,7 +999,13 @@ pub fn run() {
                 }
             });
 
-            handle.manage(AppState { app });
+            handle.manage(AppState { app, ai_http: Default::default() });
+            let state = handle.state::<AppState>();
+            if state.app.get_setting("mcp_http".into()).ok().flatten().as_deref() == Some("on") {
+                if let Err(e) = start_ai_http(&state) {
+                    tracing::warn!(error = %e, "AI assistant access is on but could not start");
+                }
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -953,7 +1091,10 @@ pub fn run() {
             import_outlook_signatures,
             delete_signature,
             set_default_signature,
+            ai_access,
+            set_ai_http,
+            new_ai_secret,
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running Signet");
 }

@@ -16,6 +16,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 signet-core.workspace = true
+signet-mcp.workspace = true
 signet-store.workspace = true
 signet-sync.workspace = true
 tauri = { version = "2", features = [] }
